@@ -443,7 +443,7 @@ fun MainAppScreen() {
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Tap timeline to frame-seek",
+                            text = "Tap or swipe timeline to seek",
                             color = Color.Gray,
                             fontSize = 8.sp
                         )
@@ -771,10 +771,18 @@ fun MainAppScreen() {
                         .border(1.dp, Color(0xFF222222), RoundedCornerShape(4.dp))
                 ) {
                     val currentMaxDuration by rememberUpdatedState(projectData.maxDuration)
-                    // Tapping anywhere on the Sliding Viz Container lets you seek playhead
+                    // Tapping or dragging anywhere on the Sliding Viz Container lets you seek playhead
                     Canvas(
                         modifier = Modifier
                             .fillMaxSize()
+                            .pointerInput(Unit) {
+                                detectTapGestures { offset ->
+                                    val localX = offset.x
+                                    val width = size.width
+                                    val targetT = (localX / width) * currentMaxDuration
+                                    viewModel.seekTo(targetT)
+                                }
+                            }
                             .pointerInput(Unit) {
                                 detectDragGestures { change, _ ->
                                     change.consume()
@@ -841,7 +849,7 @@ fun MainAppScreen() {
                         .border(1.dp, Color(0xFF1A1A1A))
                 ) {
                     Column(modifier = Modifier.fillMaxSize()) {
-                        // Ruler header seconds tick bars
+                        // Ruler header seconds tick bars — tap or drag to seek
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -849,7 +857,24 @@ fun MainAppScreen() {
                                 .background(Color(0xFF0F0F0F))
                                 .horizontalScroll(horizontalScroll)
                         ) {
-                            Box(modifier = Modifier.width(totalTimelineWidth)) {
+                            Box(
+                                modifier = Modifier
+                                    .width(totalTimelineWidth)
+                                    .fillMaxHeight()
+                                    .pointerInput(Unit) {
+                                        detectTapGestures { offset ->
+                                            val time = offset.x / (projectData.zoomPercent.toFloat() * 1.5f)
+                                            viewModel.seekTo(time)
+                                        }
+                                    }
+                                    .pointerInput(Unit) {
+                                        detectDragGestures { change, _ ->
+                                            change.consume()
+                                            val time = change.position.x / (projectData.zoomPercent.toFloat() * 1.5f)
+                                            viewModel.seekTo(time)
+                                        }
+                                    }
+                            ) {
                                 val secondsCount = projectData.maxDuration.toInt()
                                 for (sec in 0..secondsCount) {
                                     val leftOffset = pxPerSec * sec
@@ -893,9 +918,15 @@ fun MainAppScreen() {
                                                 .border(0.5.dp, Color(0xFF151515))
                                                 .pointerInput(member.id) {
                                                     detectTapGestures { offset ->
-                                                        // Tap empty lane space to quick seek playhead frame
                                                         val localX = offset.x
                                                         val time = localX / (projectData.zoomPercent.toFloat() * 1.5f)
+                                                        viewModel.seekTo(time)
+                                                    }
+                                                }
+                                                .pointerInput(member.id) {
+                                                    detectDragGestures { change, _ ->
+                                                        change.consume()
+                                                        val time = change.position.x / (projectData.zoomPercent.toFloat() * 1.5f)
                                                         viewModel.seekTo(time)
                                                     }
                                                 }
