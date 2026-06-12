@@ -568,8 +568,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _currentProjectData.value = dat
                 true
             } else false
-        } catch (e: Exception) {
-            e.printStackTrace()
+        } catch (_: Exception) {
             false
         }
     }
