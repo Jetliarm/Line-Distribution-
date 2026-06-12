@@ -81,6 +81,8 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -152,6 +154,14 @@ fun MainAppScreen() {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
     val coroutineScope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    // Observe error events from the ViewModel and display them as snackbars
+    LaunchedEffect(Unit) {
+        viewModel.errorEvents.collect { errorMessage ->
+            snackbarHostState.showSnackbar(errorMessage)
+        }
+    }
 
     // UI Configuration Visibility toggles
     var showCustomizeMenu by remember { mutableStateOf(false) }
@@ -273,7 +283,8 @@ fun MainAppScreen() {
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black),
-        containerColor = Color.Black
+        containerColor = Color.Black,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
     ) { innerPadding ->
         Column(
             modifier = Modifier
