@@ -14,8 +14,7 @@ class ProjectRepository(private val projectDao: ProjectDao) {
     fun deserializeProjectData(json: String): ProjectData? {
         return try {
             adapter.fromJson(json)
-        } catch (e: Exception) {
-            e.printStackTrace()
+        } catch (_: Exception) {
             null
         }
     }
