@@ -1,7 +1,6 @@
 package com.example
 
 import android.app.Application
-import android.content.Context
 import androidx.compose.runtime.mutableStateListOf
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -208,28 +207,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    // Update individual member attributes e.g. name / color
-    fun updateMember(memberId: String, name: String?, colorHex: String?, avatarUri: String?) {
+    /**
+     * Applies [transform] to the member with [memberId], saving undo history first.
+     * Reduces repeated member-mapping boilerplate across clip/member operations.
+     */
+    private fun modifyMember(memberId: String, transform: (MemberModel) -> MemberModel) {
         saveToHistory()
         _currentProjectData.value = _currentProjectData.value.copy(
             members = _currentProjectData.value.members.map { m ->
-                if (m.id == memberId) {
-                    m.copy(
-                        name = name?.uppercase() ?: m.name,
-                        colorHex = colorHex ?: m.colorHex,
-                        avatarUri = avatarUri ?: m.avatarUri
-                    )
-                } else m
+                if (m.id == memberId) transform(m) else m
             }
         )
     }
 
+    /**
+     * Applies [transform] to the current project data, saving undo history first.
+     * Reduces repeated save-then-copy boilerplate.
+     */
+    private fun modifyProjectData(transform: (ProjectData) -> ProjectData) {
+        saveToHistory()
+        _currentProjectData.value = transform(_currentProjectData.value)
+    }
+
+    // Update individual member attributes e.g. name / color
+    fun updateMember(memberId: String, name: String?, colorHex: String?, avatarUri: String?) {
+        modifyMember(memberId) { m ->
+            m.copy(
+                name = name?.uppercase() ?: m.name,
+                colorHex = colorHex ?: m.colorHex,
+                avatarUri = avatarUri ?: m.avatarUri
+            )
+        }
+    }
+
     // Remove single member
     fun removeMember(memberId: String) {
-        saveToHistory()
-        _currentProjectData.value = _currentProjectData.value.copy(
-            members = _currentProjectData.value.members.filterNot { it.id == memberId }
-        )
+        modifyProjectData { it.copy(members = it.members.filterNot { m -> m.id == memberId }) }
         if (_selectedClip.value?.first == memberId) {
             _selectedClip.value = null
         }
@@ -237,10 +250,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Remove multiple members
     fun removeMembers(memberIds: Set<String>) {
-        saveToHistory()
-        _currentProjectData.value = _currentProjectData.value.copy(
-            members = _currentProjectData.value.members.filterNot { memberIds.contains(it.id) }
-        )
+        modifyProjectData { it.copy(members = it.members.filterNot { m -> memberIds.contains(m.id) }) }
         if (memberIds.contains(_selectedClip.value?.first)) {
             _selectedClip.value = null
         }
@@ -248,45 +258,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Timeline Clip Management: Add Clip
     fun addClip(memberId: String, startSec: Float, durationSec: Float = 2f, isAdlib: Boolean = false) {
-        saveToHistory()
-        val clips = _currentProjectData.value.members.find { it.id == memberId }?.clips ?: return
-        
-        // Find a non-overlapping spot or simply insert
+        _currentProjectData.value.members.find { it.id == memberId }?.clips ?: return
         val finalStart = startSec.coerceIn(0f, _currentProjectData.value.maxDuration - durationSec)
-        
-        val newClip = ClipModel(
-            start = finalStart,
-            duration = durationSec,
-            isAdlib = isAdlib
-        )
-
-        _currentProjectData.value = _currentProjectData.value.copy(
-            members = _currentProjectData.value.members.map { m ->
-                if (m.id == memberId) {
-                    m.copy(clips = (m.clips + newClip).sortedBy { it.start })
-                } else m
-            }
-        )
+        val newClip = ClipModel(start = finalStart, duration = durationSec, isAdlib = isAdlib)
+        modifyMember(memberId) { m ->
+            m.copy(clips = (m.clips + newClip).sortedBy { it.start })
+        }
     }
 
     // Update Clip Model Parameters (dragging, resizing)
     fun updateClip(memberId: String, clipIndex: Int, newStart: Float, newDuration: Float) {
-        saveToHistory()
         val maxDur = _currentProjectData.value.maxDuration
-        _currentProjectData.value = _currentProjectData.value.copy(
-            members = _currentProjectData.value.members.map { m ->
-                if (m.id == memberId) {
-                    val updatedClips = m.clips.mapIndexed { idx, c ->
-                        if (idx == clipIndex) {
-                            val boundedStart = newStart.coerceIn(0f, maxDur)
-                            val boundedDuration = newDuration.coerceAtLeast(0.1f).coerceAtMost(maxDur - boundedStart)
-                            c.copy(start = boundedStart, duration = boundedDuration)
-                        } else c
-                    }.sortedBy { it.start }
-                    m.copy(clips = updatedClips)
-                } else m
-            }
-        )
+        modifyMember(memberId) { m ->
+            val updatedClips = m.clips.mapIndexed { idx, c ->
+                if (idx == clipIndex) {
+                    val boundedStart = newStart.coerceIn(0f, maxDur)
+                    val boundedDuration = newDuration.coerceAtLeast(0.1f).coerceAtMost(maxDur - boundedStart)
+                    c.copy(start = boundedStart, duration = boundedDuration)
+                } else c
+            }.sortedBy { it.start }
+            m.copy(clips = updatedClips)
+        }
         // Reset selection coordinate if sorting changed index
         val updatedMember = _currentProjectData.value.members.find { it.id == memberId }
         val newIndex = updatedMember?.clips?.indexOfFirst { it.start == newStart } ?: -1
@@ -307,16 +299,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Toggle adlib state on selected clip
     fun toggleSelectedClipAdlib() {
         val (memberId, index) = _selectedClip.value ?: return
-        saveToHistory()
-        _currentProjectData.value = _currentProjectData.value.copy(
-            members = _currentProjectData.value.members.map { m ->
-                if (m.id == memberId) {
-                    m.copy(clips = m.clips.mapIndexed { i, c ->
-                        if (i == index) c.copy(isAdlib = !c.isAdlib) else c
-                    })
-                } else m
-            }
-        )
+        modifyMember(memberId) { m ->
+            m.copy(clips = m.clips.mapIndexed { i, c ->
+                if (i == index) c.copy(isAdlib = !c.isAdlib) else c
+            })
+        }
     }
 
     // Split selected clip at playhead
@@ -327,36 +314,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val currentPlayhead = _playhead.value
 
         if (currentPlayhead > clip.start && currentPlayhead < clip.start + clip.duration) {
-            saveToHistory()
             val leftDuration = currentPlayhead - clip.start
             val rightDuration = (clip.start + clip.duration) - currentPlayhead
-
             val clipLeft = clip.copy(duration = leftDuration)
             val clipRight = ClipModel(start = currentPlayhead, duration = rightDuration, isAdlib = clip.isAdlib)
 
-            _currentProjectData.value = _currentProjectData.value.copy(
-                members = _currentProjectData.value.members.map { m ->
-                    if (m.id == memberId) {
-                        val filtered = m.clips.filterIndexed { i, _ -> i != index }
-                        m.copy(clips = (filtered + clipLeft + clipRight).sortedBy { it.start })
-                    } else m
-                }
-            )
-            _selectedClip.value = null // reset selection
+            modifyMember(memberId) { m ->
+                val filtered = m.clips.filterIndexed { i, _ -> i != index }
+                m.copy(clips = (filtered + clipLeft + clipRight).sortedBy { it.start })
+            }
+            _selectedClip.value = null
         }
     }
 
     // Delete selected clip
     fun deleteSelectedClip() {
         val (memberId, index) = _selectedClip.value ?: return
-        saveToHistory()
-        _currentProjectData.value = _currentProjectData.value.copy(
-            members = _currentProjectData.value.members.map { m ->
-                if (m.id == memberId) {
-                    m.copy(clips = m.clips.filterIndexed { idx, _ -> idx != index })
-                } else m
-            }
-        )
+        modifyMember(memberId) { m ->
+            m.copy(clips = m.clips.filterIndexed { idx, _ -> idx != index })
+        }
         _selectedClip.value = null
     }
 
@@ -394,37 +370,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Dim ON/OFF Marker Operations
     fun toggleDimMarker(memberId: String, startSec: Float) {
-        saveToHistory()
         val member = _currentProjectData.value.members.find { it.id == memberId } ?: return
         val existingIndex = member.dimClips.indexOfFirst { kotlin.math.abs(it.start - startSec) < 0.5f }
-        
+
         val newDimClips = if (existingIndex != -1) {
             val currentType = member.dimClips[existingIndex].type
             if (currentType == "on") {
-                // Change to off
                 member.dimClips.mapIndexed { idx, d ->
                     if (idx == existingIndex) d.copy(type = "off") else d
                 }
             } else {
-                // Remove
                 member.dimClips.filterIndexed { idx, _ -> idx != existingIndex }
             }
         } else {
-            // Create new ON dim
             val newDim = DimClipModel(start = startSec, type = "on")
             (member.dimClips + newDim).sortedBy { it.start }
         }
 
-        _currentProjectData.value = _currentProjectData.value.copy(
-            members = _currentProjectData.value.members.map { m ->
-                if (m.id == memberId) m.copy(dimClips = newDimClips) else m
-            }
-        )
+        modifyMember(memberId) { m -> m.copy(dimClips = newDimClips) }
     }
 
     // Layout Customizer functions
     fun updateTheme(themeName: String) {
-        saveToHistory()
         val themes = mapOf(
             "default"   to Pair("#42E2FF", "#89CFF0"),
             "bubblegum" to Pair("#FF85FF", "#FFB3FF"),
@@ -438,72 +405,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             "clay"      to Pair("#CB997E", "#EDDCD2")
         )
         val selectedColors = themes[themeName] ?: Pair("#42E2FF", "#89CFF0")
-        _currentProjectData.value = _currentProjectData.value.copy(
-            theme = themeName,
-            highlightColor = selectedColors.first,
-            pctColor = selectedColors.second
-        )
+        modifyProjectData { it.copy(theme = themeName, highlightColor = selectedColors.first, pctColor = selectedColors.second) }
     }
 
     fun updateHighlightColor(colorHex: String) {
-        saveToHistory()
-        _currentProjectData.value = _currentProjectData.value.copy(highlightColor = colorHex)
+        modifyProjectData { it.copy(highlightColor = colorHex) }
     }
 
     fun updatePctColor(colorHex: String) {
-        saveToHistory()
-        _currentProjectData.value = _currentProjectData.value.copy(pctColor = colorHex)
+        modifyProjectData { it.copy(pctColor = colorHex) }
     }
 
     fun updateBarType(barType: String) {
-        saveToHistory()
-        _currentProjectData.value = _currentProjectData.value.copy(barType = barType)
+        modifyProjectData { it.copy(barType = barType) }
     }
 
     fun updateIconShape(shape: String) {
-        saveToHistory()
-        _currentProjectData.value = _currentProjectData.value.copy(iconShape = shape)
+        modifyProjectData { it.copy(iconShape = shape) }
     }
 
     fun updateAnimSpeed(speedMs: Int) {
-        saveToHistory()
-        _currentProjectData.value = _currentProjectData.value.copy(animSpeedMs = speedMs.coerceIn(0, 2000))
+        modifyProjectData { it.copy(animSpeedMs = speedMs.coerceIn(0, 2000)) }
     }
 
     fun updateBarThickness(thicknessPx: Int) {
-        saveToHistory()
-        _currentProjectData.value = _currentProjectData.value.copy(barThicknessPx = thicknessPx.coerceIn(3, 48))
+        modifyProjectData { it.copy(barThicknessPx = thicknessPx.coerceIn(3, 48)) }
     }
 
     fun updateMemberFit(fitLines: Int) {
-        saveToHistory()
-        _currentProjectData.value = _currentProjectData.value.copy(memberFit = fitLines.coerceIn(3, 16))
+        modifyProjectData { it.copy(memberFit = fitLines.coerceIn(3, 16)) }
     }
 
     fun updateMemberGap(gapDp: Int) {
-        saveToHistory()
-        _currentProjectData.value = _currentProjectData.value.copy(memberGapDp = gapDp.coerceIn(-20, 50))
+        modifyProjectData { it.copy(memberGapDp = gapDp.coerceIn(-20, 50)) }
     }
 
     fun updateMemberPadding(paddingDp: Int) {
-        saveToHistory()
-        _currentProjectData.value = _currentProjectData.value.copy(memberPaddingDp = paddingDp.coerceIn(0, 50))
+        modifyProjectData { it.copy(memberPaddingDp = paddingDp.coerceIn(0, 50)) }
     }
 
     fun updateVizPadding(paddingDp: Int) {
-        saveToHistory()
-        _currentProjectData.value = _currentProjectData.value.copy(vizPaddingDp = paddingDp.coerceIn(0, 100))
+        modifyProjectData { it.copy(vizPaddingDp = paddingDp.coerceIn(0, 100)) }
     }
 
     fun updateAlignment(align: String) {
-        saveToHistory()
-        _currentProjectData.value = _currentProjectData.value.copy(alignment = align)
+        modifyProjectData { it.copy(alignment = align) }
     }
 
     fun updateMaxDuration(seconds: Float) {
-        saveToHistory()
         val finalSecs = seconds.coerceAtLeast(5f)
-        _currentProjectData.value = _currentProjectData.value.copy(maxDuration = finalSecs)
+        modifyProjectData { it.copy(maxDuration = finalSecs) }
         if (_playhead.value > finalSecs) {
             _playhead.value = finalSecs
         }
@@ -514,42 +465,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleVizOn() {
-        saveToHistory()
-        _currentProjectData.value = _currentProjectData.value.copy(isVizOn = !_currentProjectData.value.isVizOn)
+        modifyProjectData { it.copy(isVizOn = !it.isVizOn) }
     }
 
     fun togglePctOn() {
-        saveToHistory()
-        _currentProjectData.value = _currentProjectData.value.copy(isPctOn = !_currentProjectData.value.isPctOn)
+        modifyProjectData { it.copy(isPctOn = !it.isPctOn) }
     }
 
     fun toggleIconsOn() {
-        saveToHistory()
-        _currentProjectData.value = _currentProjectData.value.copy(isIconsOn = !_currentProjectData.value.isIconsOn)
+        modifyProjectData { it.copy(isIconsOn = !it.isIconsOn) }
     }
 
     fun toggleBarBgOn() {
-        saveToHistory()
-        _currentProjectData.value = _currentProjectData.value.copy(isBarBgOn = !_currentProjectData.value.isBarBgOn)
+        modifyProjectData { it.copy(isBarBgOn = !it.isBarBgOn) }
     }
 
     fun updateFontSizes(name: Int, timer: Int, pct: Int, icon: Int) {
-        saveToHistory()
-        _currentProjectData.value = _currentProjectData.value.copy(
-            nameFontSizeSp = name,
-            timerFontSizeSp = timer,
-            pctFontSizeSp = pct,
-            iconSizeDp = icon
-        )
+        modifyProjectData {
+            it.copy(nameFontSizeSp = name, timerFontSizeSp = timer, pctFontSizeSp = pct, iconSizeDp = icon)
+        }
     }
 
     fun updateFontFamilies(name: String, timer: String, pct: String) {
-        saveToHistory()
-        _currentProjectData.value = _currentProjectData.value.copy(
-            isNameFontFamily = name,
-            isTimerFontFamily = timer,
-            isPctFontFamily = pct
-        )
+        modifyProjectData {
+            it.copy(isNameFontFamily = name, isTimerFontFamily = timer, isPctFontFamily = pct)
+        }
     }
 
     // Export/Import JSON Config

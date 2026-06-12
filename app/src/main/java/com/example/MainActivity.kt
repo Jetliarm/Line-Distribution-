@@ -117,11 +117,17 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.model.ClipModel
-import com.example.model.DimClipModel
 import com.example.model.MemberModel
-import com.example.model.ProjectData
+import com.example.ui.components.LabeledSlider
+import com.example.ui.components.OptionButtonRow
+import com.example.ui.components.ToggleButton
+import com.example.ui.components.ToolbarIconButton
 import com.example.ui.theme.MyApplicationTheme
+import com.example.util.calculateActiveSeconds
+import com.example.util.calculateTotalActiveSeconds
+import com.example.util.isMemberActiveAtPlayhead
+import com.example.util.isMemberAdlibActiveAtPlayhead
+import com.example.util.parseHexColor
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -179,39 +185,9 @@ fun MainAppScreen() {
     // Selected member indicators for deleting
     val selectedMembersForDelete = remember { mutableStateListOf<String>() }
 
-    // Color conversion helper
-    fun parseColor(hex: String, fallback: Color = Color.White): Color {
-        return try {
-            Color(android.graphics.Color.parseColor(hex))
-        } catch (e: Exception) {
-            fallback
-        }
-    }
-
     // Themes configuration
-    val highlightColor = parseColor(projectData.highlightColor, Color(0xFF42E2FF))
-    val pctColor = parseColor(projectData.pctColor, Color(0xFF89CFF0))
-
-    // Realtime clip distributions matching HTML state calculations
-    // Sum active singing seconds for each member up to 't'
-    fun calculateActiveSeconds(member: MemberModel, t: Float): Float {
-        var sum = 0f
-        member.clips.forEach { clip ->
-            // compute intersection of [clip.start, clip.start + clip.duration] with [0, t]
-            val intersection = kotlin.math.max(0f, kotlin.math.min(t, clip.start + clip.duration) - clip.start)
-            sum += intersection
-        }
-        return sum
-    }
-
-    // Total active singing seconds across all members up to 't'
-    fun calculateTotalActiveSeconds(members: List<MemberModel>, t: Float): Float {
-        var total = 0f
-        members.forEach { m ->
-            total += calculateActiveSeconds(m, t)
-        }
-        return total
-    }
+    val highlightColor = parseHexColor(projectData.highlightColor, Color(0xFF42E2FF))
+    val pctColor = parseHexColor(projectData.pctColor, Color(0xFF89CFF0))
 
     // Sort order
     val renderedMembers = remember(projectData.members, playhead, projectData.alignment, searchQuery, activeSortOption) {
@@ -251,19 +227,7 @@ fun MainAppScreen() {
         }
     }
 
-    // Determine if a member is currently actively singing/talking (within clip boundaries)
-    fun isMemberActiveAtPlayhead(member: MemberModel, t: Float): Boolean {
-        return member.clips.any { clip ->
-            t >= clip.start && t <= (clip.start + clip.duration)
-        }
-    }
 
-    // Detemine if an adlib is active
-    fun isMemberAdlibActiveAtPlayhead(member: MemberModel, t: Float): Boolean {
-        return member.clips.any { clip ->
-            clip.isAdlib && t >= clip.start && t <= (clip.start + clip.duration)
-        }
-    }
 
     // Zoom conversions
     val pxPerSec = (projectData.zoomPercent.toFloat() * 1.5f).dp
@@ -314,38 +278,28 @@ fun MainAppScreen() {
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        IconButton(
+                        ToolbarIconButton(
+                            icon = Icons.Default.Folder,
+                            contentDescription = "Projects",
                             onClick = { showSaveLoadDialog = true },
-                            modifier = Modifier
-                                .testTag("open_project_btn")
-                                .background(Color(0xFF1A1A1A), RoundedCornerShape(4.dp))
-                                .border(1.dp, Color(0xFF333333), RoundedCornerShape(4.dp))
-                                .size(36.dp)
-                        ) {
-                            Icon(Icons.Default.Folder, contentDescription = "Projects", tint = Color.White, modifier = Modifier.size(16.dp))
-                        }
+                            modifier = Modifier.testTag("open_project_btn")
+                        )
 
-                        IconButton(
+                        ToolbarIconButton(
+                            icon = Icons.Default.Save,
+                            contentDescription = "Quick Save",
                             onClick = { viewModel.saveProject(currentProjectName) },
-                            modifier = Modifier
-                                .testTag("save_project_btn")
-                                .background(Color(0xFF1A1A1A), RoundedCornerShape(4.dp))
-                                .border(1.dp, Color(0xFF333333), RoundedCornerShape(4.dp))
-                                .size(36.dp)
-                        ) {
-                            Icon(Icons.Default.Save, contentDescription = "Quick Save", tint = Color.Green, modifier = Modifier.size(16.dp))
-                        }
+                            tint = Color.Green,
+                            modifier = Modifier.testTag("save_project_btn")
+                        )
 
-                        IconButton(
+                        ToolbarIconButton(
+                            icon = Icons.Default.VisibilityOff,
+                            contentDescription = "Hide UI",
                             onClick = { isUiHidden = true },
-                            modifier = Modifier
-                                .testTag("hide_ui_btn")
-                                .background(Color(0xFF1A1A1A), RoundedCornerShape(4.dp))
-                                .border(1.dp, Color(0xFF333333), RoundedCornerShape(4.dp))
-                                .size(36.dp)
-                        ) {
-                            Icon(Icons.Default.VisibilityOff, contentDescription = "Hide UI", tint = Color.LightGray, modifier = Modifier.size(16.dp))
-                        }
+                            tint = Color.LightGray,
+                            modifier = Modifier.testTag("hide_ui_btn")
+                        )
                     }
                 }
             } else {
@@ -673,7 +627,7 @@ fun MainAppScreen() {
                                             .size((densityDependentHeight.value * 0.8f).coerceIn(20f, 48f).dp)
                                             .clip(if (projectData.iconShape == "circle") CircleShape else RoundedCornerShape(2.dp))
                                             .background(
-                                                parseColor(
+                                                parseHexColor(
                                                     member.colorHex ?: "#42E2FF",
                                                     highlightColor
                                                 )
@@ -719,7 +673,7 @@ fun MainAppScreen() {
                                             .fillMaxWidth(animatedWeight.coerceIn(0f, 1f))
                                             .clip(if (projectData.barType == "pill") CircleShape else RoundedCornerShape(1.dp))
                                             .background(
-                                                if (adlibNow) Color(0xFFFFEE00) else if (activeNow) highlightColor else parseColor(
+                                                if (adlibNow) Color(0xFFFFEE00) else if (activeNow) highlightColor else parseHexColor(
                                                     member.colorHex ?: "#42E2FF",
                                                     highlightColor
                                                 )
@@ -802,7 +756,7 @@ fun MainAppScreen() {
 
                         // Drawing clips as colored line intervals
                         projectData.members.forEach { m ->
-                            val mColor = parseColor(m.colorHex ?: "#42E2FF", highlightColor)
+                            val mColor = parseHexColor(m.colorHex ?: "#42E2FF", highlightColor)
                             m.clips.forEach { c ->
                                 val xStart = (c.start / projectData.maxDuration) * canvasW
                                 val xWidth = (c.duration / projectData.maxDuration) * canvasW
@@ -906,7 +860,7 @@ fun MainAppScreen() {
                                 // Render Member Clips block layers
                                 Column(modifier = Modifier.fillMaxSize()) {
                                     projectData.members.forEach { m ->
-                                        val mColor = parseColor(m.colorHex ?: "#42E2FF", highlightColor)
+                                        val mColor = parseHexColor(m.colorHex ?: "#42E2FF", highlightColor)
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -1350,49 +1304,34 @@ fun MainAppScreen() {
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Button(
+                            ToggleButton(
+                                label = "VIZ ${if (projectData.isVizOn) "ON" else "OFF"}",
+                                isActive = projectData.isVizOn,
                                 onClick = { viewModel.toggleVizOn() },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (projectData.isVizOn) highlightColor else Color(0xFF222222),
-                                    contentColor = if (projectData.isVizOn) Color.Black else Color.White
-                                ),
+                                highlightColor = highlightColor,
                                 modifier = Modifier.weight(1f)
-                            ) {
-                                Text("VIZ ${if (projectData.isVizOn) "ON" else "OFF"}", fontSize = 8.sp)
-                            }
-
-                            Button(
+                            )
+                            ToggleButton(
+                                label = "PCT ${if (projectData.isPctOn) "ON" else "OFF"}",
+                                isActive = projectData.isPctOn,
                                 onClick = { viewModel.togglePctOn() },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (projectData.isPctOn) highlightColor else Color(0xFF222222),
-                                    contentColor = if (projectData.isPctOn) Color.Black else Color.White
-                                ),
+                                highlightColor = highlightColor,
                                 modifier = Modifier.weight(1f)
-                            ) {
-                                Text("PCT ${if (projectData.isPctOn) "ON" else "OFF"}", fontSize = 8.sp)
-                            }
-
-                            Button(
+                            )
+                            ToggleButton(
+                                label = "ICONS ${if (projectData.isIconsOn) "ON" else "OFF"}",
+                                isActive = projectData.isIconsOn,
                                 onClick = { viewModel.toggleIconsOn() },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (projectData.isIconsOn) highlightColor else Color(0xFF222222),
-                                    contentColor = if (projectData.isIconsOn) Color.Black else Color.White
-                                ),
+                                highlightColor = highlightColor,
                                 modifier = Modifier.weight(1f)
-                            ) {
-                                Text("ICONS ${if (projectData.isIconsOn) "ON" else "OFF"}", fontSize = 8.sp)
-                            }
-
-                            Button(
+                            )
+                            ToggleButton(
+                                label = "BAR BG ${if (projectData.isBarBgOn) "ON" else "OFF"}",
+                                isActive = projectData.isBarBgOn,
                                 onClick = { viewModel.toggleBarBgOn() },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (projectData.isBarBgOn) highlightColor else Color(0xFF222222),
-                                    contentColor = if (projectData.isBarBgOn) Color.Black else Color.White
-                                ),
+                                highlightColor = highlightColor,
                                 modifier = Modifier.weight(1f)
-                            ) {
-                                Text("BAR BG ${if (projectData.isBarBgOn) "ON" else "OFF"}", fontSize = 8.sp)
-                            }
+                            )
                         }
 
                         // Presets themes Selection
@@ -1481,124 +1420,77 @@ fun MainAppScreen() {
 
                         // Sizing custom parameters
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Thickness: ${projectData.barThicknessPx}px", color = Color.Gray, fontSize = 8.sp)
-                                Slider(
-                                    value = projectData.barThicknessPx.toFloat(),
-                                    onValueChange = { viewModel.updateBarThickness(it.toInt()) },
-                                    valueRange = 3f..32f,
-                                    colors = SliderDefaults.colors(thumbColor = highlightColor)
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Visible Rows count: ${projectData.memberFit}", color = Color.Gray, fontSize = 8.sp)
-                                Slider(
-                                    value = projectData.memberFit.toFloat(),
-                                    onValueChange = { viewModel.updateMemberFit(it.toInt()) },
-                                    valueRange = 3f..12f,
-                                    colors = SliderDefaults.colors(thumbColor = highlightColor)
-                                )
-                            }
+                            LabeledSlider(
+                                label = "Thickness: ${projectData.barThicknessPx}px",
+                                value = projectData.barThicknessPx.toFloat(),
+                                onValueChange = { viewModel.updateBarThickness(it.toInt()) },
+                                valueRange = 3f..32f,
+                                highlightColor = highlightColor,
+                                modifier = Modifier.weight(1f)
+                            )
+                            LabeledSlider(
+                                label = "Visible Rows count: ${projectData.memberFit}",
+                                value = projectData.memberFit.toFloat(),
+                                onValueChange = { viewModel.updateMemberFit(it.toInt()) },
+                                valueRange = 3f..12f,
+                                highlightColor = highlightColor,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
 
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Row spacing: ${projectData.memberGapDp}dp", color = Color.Gray, fontSize = 8.sp)
-                                Slider(
-                                    value = projectData.memberGapDp.toFloat(),
-                                    onValueChange = { viewModel.updateMemberGap(it.toInt()) },
-                                    valueRange = -10f..40f,
-                                    colors = SliderDefaults.colors(thumbColor = highlightColor)
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Max duration: ${projectData.maxDuration.toInt()}s", color = Color.Gray, fontSize = 8.sp)
-                                Slider(
-                                    value = projectData.maxDuration,
-                                    onValueChange = { viewModel.updateMaxDuration(it) },
-                                    valueRange = 10f..120f,
-                                    colors = SliderDefaults.colors(thumbColor = highlightColor)
-                                )
-                            }
+                            LabeledSlider(
+                                label = "Row spacing: ${projectData.memberGapDp}dp",
+                                value = projectData.memberGapDp.toFloat(),
+                                onValueChange = { viewModel.updateMemberGap(it.toInt()) },
+                                valueRange = -10f..40f,
+                                highlightColor = highlightColor,
+                                modifier = Modifier.weight(1f)
+                            )
+                            LabeledSlider(
+                                label = "Max duration: ${projectData.maxDuration.toInt()}s",
+                                value = projectData.maxDuration,
+                                onValueChange = { viewModel.updateMaxDuration(it) },
+                                valueRange = 10f..120f,
+                                highlightColor = highlightColor,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
 
                         // Align setup (Dynamic Sort vs Static)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Auto-Sort Alignment:", color = Color.Gray, fontSize = 10.sp)
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Button(
-                                    onClick = { viewModel.updateAlignment("dynamic") },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (projectData.alignment == "dynamic") highlightColor else Color(0xFF222222),
-                                        contentColor = if (projectData.alignment == "dynamic") Color.Black else Color.White
-                                    )
-                                ) {
-                                    Text("DYNAMIC (BY %)", fontSize = 8.sp)
-                                }
-                                Button(
-                                    onClick = { viewModel.updateAlignment("static") },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (projectData.alignment == "static") highlightColor else Color(0xFF222222),
-                                        contentColor = if (projectData.alignment == "static") Color.Black else Color.White
-                                    )
-                                ) {
-                                    Text("STATIC (A-Z)", fontSize = 8.sp)
-                                }
-                            }
-                        }
+                        OptionButtonRow(
+                            label = "Auto-Sort Alignment:",
+                            option1Id = "dynamic",
+                            option1Label = "DYNAMIC (BY %)",
+                            option2Id = "static",
+                            option2Label = "STATIC (A-Z)",
+                            selectedOption = projectData.alignment,
+                            onOptionSelected = { viewModel.updateAlignment(it) },
+                            highlightColor = highlightColor
+                        )
 
                         // Display Settings & Design styles (Bar pill vs rectangle, shape circular vs sq)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Bar Style Type:", color = Color.Gray, fontSize = 10.sp)
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Button(
-                                    onClick = { viewModel.updateBarType("default") },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (projectData.barType == "default") highlightColor else Color(0xFF222222),
-                                        contentColor = if (projectData.barType == "default") Color.Black else Color.White
-                                    )
-                                ) { Text("DEFAULT RECT", fontSize = 8.sp) }
-                                Button(
-                                    onClick = { viewModel.updateBarType("pill") },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (projectData.barType == "pill") highlightColor else Color(0xFF222222),
-                                        contentColor = if (projectData.barType == "pill") Color.Black else Color.White
-                                    )
-                                ) { Text("PILL CARD", fontSize = 8.sp) }
-                            }
-                        }
+                        OptionButtonRow(
+                            label = "Bar Style Type:",
+                            option1Id = "default",
+                            option1Label = "DEFAULT RECT",
+                            option2Id = "pill",
+                            option2Label = "PILL CARD",
+                            selectedOption = projectData.barType,
+                            onOptionSelected = { viewModel.updateBarType(it) },
+                            highlightColor = highlightColor
+                        )
 
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Icon Avatar Shape:", color = Color.Gray, fontSize = 10.sp)
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Button(
-                                    onClick = { viewModel.updateIconShape("square") },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (projectData.iconShape == "square") highlightColor else Color(0xFF222222),
-                                        contentColor = if (projectData.iconShape == "square") Color.Black else Color.White
-                                    )
-                                ) { Text("SQUARE", fontSize = 8.sp) }
-                                Button(
-                                    onClick = { viewModel.updateIconShape("circle") },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (projectData.iconShape == "circle") highlightColor else Color(0xFF222222),
-                                        contentColor = if (projectData.iconShape == "circle") Color.Black else Color.White
-                                    )
-                                ) { Text("ROUND", fontSize = 8.sp) }
-                            }
-                        }
+                        OptionButtonRow(
+                            label = "Icon Avatar Shape:",
+                            option1Id = "square",
+                            option1Label = "SQUARE",
+                            option2Id = "circle",
+                            option2Label = "ROUND",
+                            selectedOption = projectData.iconShape,
+                            onOptionSelected = { viewModel.updateIconShape(it) },
+                            highlightColor = highlightColor
+                        )
 
                         // Clipboard Configuration Copy / Paste
                         Text("Clipboard layout Synchronization:", color = Color.Gray, fontSize = 9.sp)
@@ -1733,7 +1625,7 @@ fun MainAppScreen() {
                             Box(
                                 modifier = Modifier
                                     .size(24.dp)
-                                    .background(Color(android.graphics.Color.parseColor(colorCode)))
+                                    .background(parseHexColor(colorCode))
                                     .border(
                                         width = if (pickingColorHex == colorCode) 2.dp else 0.dp,
                                         color = Color.White
