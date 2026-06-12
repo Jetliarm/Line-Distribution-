@@ -1,22 +1,26 @@
 package com.example
 
 import android.app.Application
-import android.content.Context
+import android.util.Log
 import androidx.compose.runtime.mutableStateListOf
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.db.AppDatabase
 import com.example.db.ProjectEntry
 import com.example.db.ProjectRepository
+import com.example.db.RepositoryResult
 import com.example.model.ClipModel
 import com.example.model.DimClipModel
 import com.example.model.MemberModel
 import com.example.model.ProjectData
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -26,6 +30,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository: ProjectRepository
     val allProjectsFlow: StateFlow<List<ProjectEntry>>
+
+    // Error events emitted to the UI as a one-shot channel
+    private val _errorEvents = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val errorEvents: SharedFlow<String> = _errorEvents.asSharedFlow()
 
     // Current project state
     private val _currentProjectData = MutableStateFlow(ProjectData())
@@ -126,10 +134,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun undo() {
         if (historyStack.isNotEmpty()) {
             val lastJson = historyStack.removeAt(historyStack.size - 1)
-            val restored = repository.deserializeProjectData(lastJson)
-            if (restored != null) {
-                _currentProjectData.value = restored
-                _selectedClip.value = null
+            when (val result = repository.deserializeProjectData(lastJson)) {
+                is RepositoryResult.Success -> {
+                    _currentProjectData.value = result.data
+                    _selectedClip.value = null
+                }
+                is RepositoryResult.Error -> {
+                    Log.e(TAG, "Undo failed: ${result.message}", result.cause)
+                    _errorEvents.tryEmit("Undo failed: history entry is corrupted")
+                }
             }
         }
     }
@@ -560,17 +573,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun importFromClipboard(base64Str: String): Boolean {
-        return try {
-            val json = String(android.util.Base64.decode(base64Str, android.util.Base64.NO_WRAP or android.util.Base64.URL_SAFE))
-            val dat = repository.deserializeProjectData(json)
-            if (dat != null) {
+        val decoded = try {
+            String(android.util.Base64.decode(base64Str, android.util.Base64.NO_WRAP or android.util.Base64.URL_SAFE))
+        } catch (e: IllegalArgumentException) {
+            Log.e(TAG, "Import failed: invalid Base64 input", e)
+            _errorEvents.tryEmit("Import failed: clipboard content is not valid encoded data")
+            return false
+        }
+        return when (val result = repository.deserializeProjectData(decoded)) {
+            is RepositoryResult.Success -> {
                 saveToHistory()
-                _currentProjectData.value = dat
+                _currentProjectData.value = result.data
                 true
-            } else false
-        } catch (e: Exception) {
-            e.printStackTrace()
-            false
+            }
+            is RepositoryResult.Error -> {
+                Log.e(TAG, "Import failed: ${result.message}", result.cause)
+                _errorEvents.tryEmit("Import failed: ${result.message}")
+                false
+            }
         }
     }
 
@@ -578,13 +598,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun saveProject(name: String) {
         viewModelScope.launch {
             val data = _currentProjectData.value
-            _currentProjectName.value = name
             val existingId = _currentProjectId.value
             if (existingId != null) {
-                repository.updateProject(existingId, name, data)
+                when (val result = repository.updateProject(existingId, name, data)) {
+                    is RepositoryResult.Success -> {
+                        _currentProjectName.value = name
+                    }
+                    is RepositoryResult.Error -> {
+                        Log.e(TAG, "Save failed: ${result.message}", result.cause)
+                        _errorEvents.tryEmit("Failed to save project: ${result.message}")
+                    }
+                }
             } else {
-                val newId = repository.insertProject(name, data)
-                _currentProjectId.value = newId.toInt()
+                when (val result = repository.insertProject(name, data)) {
+                    is RepositoryResult.Success -> {
+                        _currentProjectName.value = name
+                        _currentProjectId.value = result.data.toInt()
+                    }
+                    is RepositoryResult.Error -> {
+                        Log.e(TAG, "Save failed: ${result.message}", result.cause)
+                        _errorEvents.tryEmit("Failed to save project: ${result.message}")
+                    }
+                }
             }
         }
     }
@@ -598,15 +633,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadProject(id: Int) {
         viewModelScope.launch {
-            val entry = repository.getProjectById(id)
-            if (entry != null) {
-                val data = repository.deserializeProjectData(entry.jsonContent)
-                if (data != null) {
-                    saveToHistory()
-                    _currentProjectId.value = entry.id
-                    _currentProjectName.value = entry.name
-                    _currentProjectData.value = data
-                    _playhead.value = 0f
+            when (val fetchResult = repository.getProjectById(id)) {
+                is RepositoryResult.Success -> {
+                    val entry = fetchResult.data
+                    if (entry == null) {
+                        _errorEvents.tryEmit("Project not found")
+                        return@launch
+                    }
+                    when (val parseResult = repository.deserializeProjectData(entry.jsonContent)) {
+                        is RepositoryResult.Success -> {
+                            saveToHistory()
+                            _currentProjectId.value = entry.id
+                            _currentProjectName.value = entry.name
+                            _currentProjectData.value = parseResult.data
+                            _playhead.value = 0f
+                        }
+                        is RepositoryResult.Error -> {
+                            Log.e(TAG, "Load failed: ${parseResult.message}", parseResult.cause)
+                            _errorEvents.tryEmit("Failed to load project: data is corrupted")
+                        }
+                    }
+                }
+                is RepositoryResult.Error -> {
+                    Log.e(TAG, "Load failed: ${fetchResult.message}", fetchResult.cause)
+                    _errorEvents.tryEmit("Failed to load project: ${fetchResult.message}")
                 }
             }
         }
@@ -614,12 +664,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteProject(id: Int) {
         viewModelScope.launch {
-            repository.deleteProjectById(id)
-            if (_currentProjectId.value == id) {
-                _currentProjectId.value = null
-                _currentProjectName.value = "Untitled Project"
-                setupDefaultProject()
+            when (val result = repository.deleteProjectById(id)) {
+                is RepositoryResult.Success -> {
+                    if (_currentProjectId.value == id) {
+                        _currentProjectId.value = null
+                        _currentProjectName.value = "Untitled Project"
+                        setupDefaultProject()
+                    }
+                }
+                is RepositoryResult.Error -> {
+                    Log.e(TAG, "Delete failed: ${result.message}", result.cause)
+                    _errorEvents.tryEmit("Failed to delete project: ${result.message}")
+                }
             }
         }
+    }
+
+    companion object {
+        private const val TAG = "MainViewModel"
     }
 }
